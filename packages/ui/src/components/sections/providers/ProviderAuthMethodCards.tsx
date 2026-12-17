@@ -269,7 +269,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
                   onRename={accounts.onRename}
                   onRemove={accounts.onRemove}
                   onRenew={kind === 'oauth' && canAdd ? accounts.onRenew : undefined}
-                  onTerminalSignIn={kind === 'external' && canAdd ? claudeAgentLogin.signIn ?? undefined : undefined}
+                  terminalSignIn={kind === 'external' && canAdd && claudeAgentLogin.terminalSignIn}
                   onReauthenticate={kind === 'oauth' && canAdd && oauthMethods.length > 0
                     ? (account, methodID) => {
                       stopAdding('oauth');
