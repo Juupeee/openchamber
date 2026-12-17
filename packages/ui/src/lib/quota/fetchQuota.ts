@@ -168,6 +168,7 @@ export const fetchQuota = async (
       accountLabel: z.string().nullable().optional(),
       accountSource: z.enum(['claude-code', 'claude-env', 'codex-cli']).optional(),
       selection: z.string().optional(),
+      loginExpired: z.literal(true).optional(),
       usage: z.object({
         windows: windowsSchema,
         models: z.record(z.string(), z.object({ windows: windowsSchema })).optional(),

@@ -1,10 +1,10 @@
 import { z } from 'zod';
 
 import { CLAUDE_CODE_USER_AGENT, CLAUDE_LIMIT_RESETS_URL, claudeLimitResetsOf, claudeUsagePayloadOf, warnWhenClaudeRefusesClientVersion } from '../../web/server/lib/quota/providers/claude/limit-resets.js';
+import { CLAUDE_ACCESS_EXPIRED_ERROR, CLAUDE_SESSION_EXPIRED_ERROR, claudeAccessState, findClaudeCredential } from '../../web/server/lib/quota/providers/claude/auth.js';
 import { CODEX_RESET_CREDITS_URL, codexLimitResetFieldsOf, codexLimitResetsOf } from '../../web/server/lib/quota/providers/codex-limit-resets.js';
 import { readCodexCliLogin } from '../../web/server/lib/quota/providers/codex-cli.js';
 import { codexAccessToken, codexCredentialEntry } from '../../web/server/lib/quota/providers/codex-credential.js';
-import { getAuthEntry, normalizeAuthEntry } from '../../web/server/lib/quota/utils/auth.js';
 import { asNonEmptyString } from '../../web/server/lib/quota/utils/transformers.js';
 import type { UsageLimitResets } from '../../web/server/lib/quota/utils/contracts.js';
 import { readOpenCodeCredentials } from './opencodeAuth';
@@ -60,10 +60,11 @@ const readCodexLimitResets = async (stored: CodexLogin): Promise<UsageLimitReset
 export const fetchQuotaLimitResets = async (providerId: string): Promise<UsageLimitResets> => {
   const auth = await readOpenCodeCredentials();
   if (providerId === 'claude') {
-    const entry: { access?: unknown; token?: unknown } | null = normalizeAuthEntry(getAuthEntry(auth, ['anthropic', 'claude']));
-    const accessToken = asNonEmptyString(entry?.access) ?? asNonEmptyString(entry?.token);
-    if (!accessToken) throw new Error('Not configured');
-    return readClaudeLimitResets(accessToken);
+    const credential = findClaudeCredential(auth);
+    if (!credential) throw new Error('Not configured');
+    const access = claudeAccessState(credential);
+    if (access !== 'valid') throw new Error(access === 'renewable' ? CLAUDE_ACCESS_EXPIRED_ERROR : CLAUDE_SESSION_EXPIRED_ERROR);
+    return readClaudeLimitResets(credential.accessToken);
   }
   if (providerId === 'codex') {
     const entry = codexCredentialEntry(auth);

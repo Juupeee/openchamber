@@ -626,6 +626,27 @@ integration sign-in through the shared
 finishes. Without the plugin, or when the integration list cannot be read, it
 shows the `claude auth login` command, which works in both cases.
 
+### Claude Agent sign-in in Providers
+
+The Claude Agent login is Claude Code's own, on the machine OpenCode runs on.
+OpenCode marks its external credential `needs_auth` only in a location where
+its login check ran, so the Settings read (another location) can list it as
+fine while Anthropic refuses the login. `providers/claudeAgentLogin.ts` adds the
+local Claude usage verdict: when that read says `loginExpired` and OpenCode
+gave the row no status, the row reads "Not signed in to Claude Code" with the
+card's "Sign in again" pill. The verdict is the Claude reading the app already
+holds (Work Status Usage keeps it fresh); when it holds none, opening the page
+reads Claude usage once (`hooks/useQuotaReading.ts`). "Sign in again" on the row runs `claude auth login` in the
+built-in terminal of the current chat's folder, closes Settings and shows the
+terminal; it is offered where that terminal runs on the same machine as
+OpenCode: web, desktop and mobile on the local machine. VS Code has no built-in
+terminal and a paired machine's page targets another machine, so there the row
+keeps its status and the card's name, "Claude Code login (claude auth login)",
+names the command. When OpenCode's own status asks for another command (an
+explicit Claude home), the row shows that text and no button, since the
+terminal would sign in to the default home; the usage read never reports an
+expired login for an explicit home for the same reason.
+
 ### Policy-blocked MCP servers and skills
 
 OpenCode drops an MCP server or skill an `mcp.use` or `skill.use` deny names

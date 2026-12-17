@@ -126,6 +126,22 @@ const readEnvCredential = (): ClaudeCredential | null => {
   return { accessToken, refreshToken: null, expiresAt: null, planLabel: null, source: 'env' };
 };
 
+export const CLAUDE_SESSION_EXPIRED_ERROR = 'Claude session expired. Open Claude Code to sign in again.';
+export const CLAUDE_ACCESS_EXPIRED_ERROR = 'Claude access token expired. Send a Claude message to renew it.';
+
+export const claudeAccessState = ({ expiresAt, refreshToken }: ClaudeCredential) => {
+  if (expiresAt === null || !Number.isFinite(expiresAt) || expiresAt <= 0 || expiresAt > Date.now()) return 'valid' as const;
+  return refreshToken === null ? 'login-expired' as const : 'renewable' as const;
+};
+
+export const claudeAccountSource = ({ source }: ClaudeCredential) =>
+  source === 'keychain' || source === 'credentials-file' ? { accountSource: 'claude-code' as const }
+    : source === 'env' ? { accountSource: 'claude-env' as const } : {};
+
+export const claudeLoginExpiry = (credential: ClaudeCredential, context = readClaudeCredentialContext()) => credential.source === 'env' || context.configDir !== null
+  ? {}
+  : { ...claudeAccountSource(credential), loginExpired: true as const };
+
 export const isClaudeConnected = (auth: LegacyAuthFile) => getAuthEntry(auth, CONNECTED_AUTH_ALIASES) !== null;
 
 export const findClaudeCredential = (auth: LegacyAuthFile, context = readClaudeCredentialContext()): ClaudeCredential | null => {

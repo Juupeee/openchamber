@@ -94,11 +94,11 @@ import { ScheduledTasksView, type ScheduledTasksLeaveReason } from '@/components
 import { MobileWorkspaceDrawer } from './MobileWorkspaceDrawer';
 import type { MobileChangesCommitRequest } from './mobileChangesCommitRequest';
 import type { MobileChangesInitialDiff } from '@/hooks/useMobileChangesNavigation';
-import { connectMobileWorkspaceOpener, MobileWorkspaceContext } from '@/lib/mobileWorkspaceTabs';
+import { MobileWorkspaceContext, type MobileWorkspaceRequest } from '@/lib/mobileWorkspaceTabs';
+import { useMobileWorkspaceOpener } from '@/hooks/useMobileWorkspaceOpener';
 import { useMobileWorkspaceTab } from './useMobileWorkspaceTab';
 import { GuestHosts } from '@/components/layout/GuestHosts';
 import { useOpenGuestPage } from '@/hooks/useGuestSurfaces';
-import { runAfterGuestPageLeave } from '@/lib/guests/page-dirty';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { MobileAppScope, type MobileAppActions } from './MobileAppScope';
 import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
@@ -268,21 +268,12 @@ const MobileShell: React.FC<{
     setWorkspaceTab('changes');
     setWorkspaceOpen(true);
   }, []);
-  React.useEffect(() => {
-    let mounted = true;
-    const disconnect = connectMobileWorkspaceOpener((request, revalidate) => runAfterGuestPageLeave(() => {
-      if (!mounted) return false;
-      useUIStore.getState().setOpenGuestPage(null);
-      if (request.tab === 'changes' && request.commit) setChangesRequest({ commit: { scope: 'commit', directory: request.commit.directory } });
-      setWorkspaceTab(request.tab);
-      setWorkspaceOpen(true);
-      return true;
-    }, revalidate));
-    return () => {
-      mounted = false;
-      disconnect();
-    };
-  }, []);
+  useMobileWorkspaceOpener(React.useCallback((request: MobileWorkspaceRequest) => {
+    if (request.tab === 'changes' && request.commit) setChangesRequest({ commit: { scope: 'commit', directory: request.commit.directory } });
+    closeSurface();
+    setWorkspaceTab(request.tab);
+    setWorkspaceOpen(true);
+  }, [closeSurface]));
   const leftResize = useIpadSidebarResize('left', 'openchamber.ipad.leftSidebarWidth', IPAD_LEFT_SIDEBAR_WIDTH);
   const rightResize = useIpadSidebarResize(
     'right',

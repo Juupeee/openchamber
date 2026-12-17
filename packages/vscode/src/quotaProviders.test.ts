@@ -10,6 +10,15 @@ import { configureOpenCodeCredentials } from './opencodeAuth';
 const previousQuotaDataDirectory = process.env.OPENCHAMBER_DATA_DIR;
 const temporaryQuotaDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-vscode-quota-'));
 process.env.OPENCHAMBER_DATA_DIR = temporaryQuotaDataDirectory;
+// The Claude reader looks at Claude Code's own login (the Keychain, ~/.claude) before OpenCode's; a home of
+// the test's own keeps the developer's login out of these results.
+const previousClaudeEnvironment = { HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN };
+const realHomedir = os.homedir;
+process.env.HOME = temporaryQuotaDataDirectory;
+// Bun reads the home once at start, so the reader's own lookup is pointed here as well.
+os.homedir = () => temporaryQuotaDataDirectory;
+delete process.env.CLAUDE_CONFIG_DIR;
+delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
 // Credentials come from the running OpenCode; serve a fixed list so the
 // providers treat themselves as configured and go straight to fetch.
 const key = (integrationID: string, label = 'default'): CredentialEntry => ({ id: `cred_${integrationID}`, integrationID, label, active: true, value: { type: 'key', key: 'test-token' } });
@@ -63,6 +72,11 @@ type MockResponseInit = { ok?: boolean; status?: number };
 after(() => {
   if (previousQuotaDataDirectory === undefined) delete process.env.OPENCHAMBER_DATA_DIR;
   else process.env.OPENCHAMBER_DATA_DIR = previousQuotaDataDirectory;
+  os.homedir = realHomedir;
+  for (const [name, value] of Object.entries(previousClaudeEnvironment)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
   fs.rmSync(temporaryQuotaDataDirectory, { recursive: true, force: true });
 });
 
@@ -2002,7 +2016,7 @@ describe('Claude quota provider (VS Code parity)', () => {
     ]);
   });
 
-  test('reports an expired token without asking Anthropic', async () => {
+  test('reports an expired token that the login can renew without asking Anthropic', async () => {
     configureOpenCodeCredentials({
       list: async () => [{ ...oauth('anthropic'), value: { type: 'oauth', methodID: 'test', access: 'expired-token', refresh: 'expired-refresh', expires: Date.now() - 60_000 } }],
     });
@@ -2014,9 +2028,46 @@ describe('Claude quota provider (VS Code parity)', () => {
     try {
       const result = await fetchQuotaForProvider('claude');
       assert.equal(result.ok, false);
-      assert.equal(result.error, 'Claude session expired. Open Claude Code to sign in again.');
+      assert.equal(result.error, 'Claude access token expired. Send a Claude message to renew it.');
+      assert.equal(result.loginExpired, undefined);
       assert.equal(requested, false);
     } finally {
+      configureOpenCodeCredentials({ list: async () => baseCredentialList() });
+    }
+  });
+
+  test('reads the Claude Code login for a Claude Agent connection, and keeps its numbers once the token expires', async () => {
+    const claudeHome = path.join(temporaryQuotaDataDirectory, '.claude');
+    const credentialsFile = path.join(claudeHome, '.credentials.json');
+    const writeLogin = (expiresAt: number, accessToken = 'claude-code-token') => {
+      fs.mkdirSync(claudeHome, { recursive: true });
+      fs.writeFileSync(credentialsFile, JSON.stringify({ claudeAiOauth: { accessToken, refreshToken: 'claude-code-refresh', expiresAt } }));
+    };
+    configureOpenCodeCredentials({
+      list: async () => [{ id: 'cred_claude_agent', integrationID: 'claude-agent', label: 'Claude Agent', active: true, value: { type: 'external', methodID: 'claude-login' } }],
+    });
+    stubFetchReturning(async () => mockResponse({ limits: [{ kind: 'weekly_all', percent: 7, resets_at: '2999-01-01T00:00:00Z', scope: null }] }));
+    try {
+      writeLogin(Date.now() + 3_600_000);
+      assert.deepEqual((await listConfiguredQuotaProviders()).filter((id) => id === 'claude'), ['claude']);
+      const read = await fetchQuotaForProvider('claude');
+      assert.equal(read.ok, true);
+      assert.equal(read.accountSource, 'claude-code');
+
+      writeLogin(Date.now() - 60_000);
+      const expired = await fetchQuotaForProvider('claude');
+      assert.equal(expired.ok, false);
+      assert.equal(expired.usage?.windows['7d']?.usedPercent, 7);
+      assert.equal(expired.fetchedAt, read.fetchedAt);
+      assert.equal(expired.loginExpired, undefined);
+
+      writeLogin(Date.now() + 3_600_000, 'refused-token');
+      stubFetchReturning(async () => mockResponse({}, { ok: false, status: 401 }));
+      const refused = await fetchQuotaForProvider('claude');
+      assert.equal(refused.loginExpired, true);
+      assert.equal(refused.accountSource, 'claude-code');
+    } finally {
+      fs.rmSync(claudeHome, { recursive: true, force: true });
       configureOpenCodeCredentials({ list: async () => baseCredentialList() });
     }
   });

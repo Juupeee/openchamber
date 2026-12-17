@@ -72,6 +72,7 @@ export interface QuotaResult<ProviderId extends string | null = string, Provider
   accountLabel?: string;
   accountSource?: QuotaAccountSource | undefined;
   selection?: string;
+  loginExpired?: true;
 }
 
 export interface QuotaResultInput<ProviderId extends string | null = string, ProviderName extends string | null = string, Usage = ProviderUsage> {

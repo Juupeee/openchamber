@@ -947,6 +947,15 @@ its full width while it fits, the name truncates first, and a status longer
 than the row less a stub of the name truncates too, with the full text in the
 row's tooltip.
 
+A provider whose latest refresh failed while its earlier limit rows stay on
+screen reads "Stale" beside its name, with the time of the last successful read
+and the failure in the tooltip, as an account row does in the expanded view.
+The result carries that read's own `fetchedAt` when the server answers with
+kept numbers (a Claude access token that ran out while its login can renew it).
+A provider whose result says `loginExpired` and that has no rows reads "Login
+expired. Reconnect in Providers" and opens Providers: the Claude Agent page for
+a Claude Code login, the list otherwise.
+
 Providers with limit rows have a disclosure on their name row. They start open
 and fold independently of the Usage section. The active headline and refresh
 still use all the same quota data when providers are folded. A status-only row

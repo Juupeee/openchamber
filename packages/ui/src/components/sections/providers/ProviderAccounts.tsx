@@ -33,6 +33,7 @@ interface ProviderAccountsProps {
   onRemove: (account: CredentialConnection) => void;
   onRenew?: (account: CredentialConnection) => void;
   onReauthenticate?: (account: CredentialConnection, methodID?: string) => void;
+  onTerminalSignIn?: () => void;
 }
 
 const METHOD_LABEL_KEYS = {
@@ -171,6 +172,7 @@ export const ProviderAccounts: React.FC<ProviderAccountsProps> = ({
   onRemove,
   onRenew,
   onReauthenticate,
+  onTerminalSignIn,
 }) => {
   const { t } = useI18n();
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
@@ -243,6 +245,18 @@ export const ProviderAccounts: React.FC<ProviderAccountsProps> = ({
                   <AccountSubtitle connection={connection} fallback={methodLabel} renewState={renewState} />
                 </div>
                 <SignInAgainButton connection={connection} account={connection.label} />
+                {onTerminalSignIn && connection.method === 'external' && connectionNeedsAuth(connection) && !hasExternalSignInUrl ? (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={busy}
+                    className="!font-normal shrink-0"
+                    onClick={onTerminalSignIn}
+                    aria-label={t('settings.providers.accounts.signInAria', { account: connection.label })}
+                  >
+                    {t('settings.providers.accounts.signInAgain')}
+                  </Button>
+                ) : null}
                 {showInPlaceSignIn && onReauthenticate ? (
                   <Button
                     variant="outline"

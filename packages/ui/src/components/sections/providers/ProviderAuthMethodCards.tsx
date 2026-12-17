@@ -8,7 +8,9 @@ import {
   type IntegrationCatalogStatusTone,
 } from '@/components/sections/integrations/IntegrationCatalogCard';
 import { useI18n } from '@/lib/i18n';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { ProviderAccounts } from './ProviderAccounts';
+import { CLAUDE_AGENT_PROVIDER_ID, useClaudeAgentLogin } from './claudeAgentLogin';
 import { ProviderApiKeyForm, type IntegrationKeyRequest } from './ProviderApiKeyForm';
 import { ProviderOAuthMethods } from './ProviderOAuthMethods';
 import { connectionNeedsAuth, type AccountRenewState, type CredentialConnection, type SignInMethod } from './providerAuth';
@@ -60,7 +62,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
   keyMethod,
   signInIntegrationId,
   signInMethods,
-  credentials,
+  credentials: storedCredentials,
   accounts,
   inUseWithoutCredential = null,
   canAdd,
@@ -70,6 +72,8 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
   onSignedIn,
 }) => {
   const { t } = useI18n();
+  const claudeAgentLogin = useClaudeAgentLogin(storedCredentials, signInIntegrationId === CLAUDE_AGENT_PROVIDER_ID && nodeIdOfLocation(directory) === null);
+  const credentials = claudeAgentLogin.credentials;
   const oauthMethods = signInMethods.filter((method) => method.type === 'oauth');
   const externalMethods = signInMethods.filter((method) => method.type === 'external');
   const kinds = ([
@@ -265,6 +269,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
                   onRename={accounts.onRename}
                   onRemove={accounts.onRemove}
                   onRenew={kind === 'oauth' && canAdd ? accounts.onRenew : undefined}
+                  onTerminalSignIn={kind === 'external' && canAdd ? claudeAgentLogin.signIn ?? undefined : undefined}
                   onReauthenticate={kind === 'oauth' && canAdd && oauthMethods.length > 0
                     ? (account, methodID) => {
                       stopAdding('oauth');

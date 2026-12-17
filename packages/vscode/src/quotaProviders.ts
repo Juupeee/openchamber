@@ -18,6 +18,7 @@ import { codexAccessToken, codexCredentialEntry } from '../../web/server/lib/quo
 import { codexStoredLabel, codexUsageWindows } from '../../web/server/lib/quota/providers/codex-usage.js';
 import { isUsageTimeout, requestCodexUsage, requestUsageWithDeadline, type UsageResponse } from './usageRequest';
 import { fetchCursorSummaryWindow } from '../../web/server/lib/quota/providers/cursor-summary.js';
+import { CLAUDE_ACCESS_EXPIRED_ERROR, CLAUDE_SESSION_EXPIRED_ERROR, claudeAccessState, claudeAccountSource, claudeLoginExpiry, findClaudeCredential, isClaudeConnected, type ClaudeCredential } from '../../web/server/lib/quota/providers/claude/auth.js';
 
 type AuthEntry = Record<string, unknown> | string;
 type AuthFile = Record<string, AuthEntry>;
@@ -246,7 +247,8 @@ type ProviderResult = {
   error?: string;
   planLabel?: string | null;
   accountLabel?: string | null;
-  accountSource?: 'codex-cli';
+  accountSource?: 'codex-cli' | 'claude-code' | 'claude-env';
+  loginExpired?: true;
 };
 
 const XAI_USAGE_ENDPOINT = 'https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig';
@@ -409,7 +411,7 @@ const buildResult = (data: {
   error?: string;
   planLabel?: string | null;
   accountLabel?: string | null;
-  accountSource?: 'codex-cli';
+  accountSource?: ProviderResult['accountSource'];
 }): ProviderResult => {
   const result: ProviderResult = {
     providerId: data.providerId,
@@ -723,8 +725,7 @@ export const listConfiguredQuotaProviders = async () => {
     configured.add('ollama-cloud');
   }
 
-  const anthropicAuth = normalizeAuthEntry(getAuthEntry(auth, ['anthropic', 'claude']));
-  if (anthropicAuth && ((anthropicAuth as Record<string, unknown>).access || (anthropicAuth as Record<string, unknown>).token)) {
+  if (isClaudeConnected(auth) && findClaudeCredential(auth)) {
     configured.add('claude');
   }
 
@@ -889,7 +890,7 @@ const fetchCodexQuota = async (): Promise<ProviderResult> => {
 const CLAUDE_DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
 const CLAUDE_MAX_COOLDOWN_MS = 60 * 60 * 1000;
 let claudeCredentialFingerprint: string | null = null;
-let claudeCachedUsage: ProviderUsage | null = null;
+let claudeCachedUsage: { usage: ProviderUsage; fetchedAt: number } | null = null;
 let claudeCooldownUntil = 0;
 
 const claudeCooldownFromResponse = (response: UsageResponse): number => {
@@ -907,15 +908,16 @@ const claudeCooldownFromResponse = (response: UsageResponse): number => {
   return CLAUDE_DEFAULT_COOLDOWN_MS;
 };
 
-const buildClaudeRateLimitResult = (accountLabel: string | null): ProviderResult => (
+const buildClaudeRateLimitResult = (accountLabel: string | null, credential: ClaudeCredential): ProviderResult => (
   claudeCachedUsage
     ? buildResult({
         providerId: 'claude',
         providerName: 'Claude',
         ok: true,
         configured: true,
-        usage: claudeCachedUsage,
+        usage: claudeCachedUsage.usage,
         accountLabel,
+        ...claudeAccountSource(credential),
       })
     : buildResult({
         providerId: 'claude',
@@ -993,13 +995,12 @@ const buildClaudeUsage = (payload: Record<string, unknown>): ProviderUsage => {
   return Object.keys(models).length ? { windows, models } : { windows };
 };
 
+const claudeFailure = (error: string): ProviderResult => buildResult({ providerId: 'claude', providerName: 'Claude', ok: false, configured: true, error });
+
 const fetchClaudeQuota = async (): Promise<ProviderResult> => {
   const auth = await readOpenCodeCredentials();
-  const entry = normalizeAuthEntry(getAuthEntry(auth, ['anthropic', 'claude'])) as Record<string, unknown> | null;
-  const accessToken = (entry?.access as string | undefined) ?? (entry?.token as string | undefined);
-  const accountLabel = asNonEmptyString(entry?.label);
-
-  if (!accessToken) {
+  const credential = findClaudeCredential(auth);
+  if (!credential) {
     return buildResult({
       providerId: 'claude',
       providerName: 'Claude',
@@ -1008,25 +1009,21 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
       error: 'Not configured',
     });
   }
+  const { accessToken } = credential;
+  const accountLabel = credential.accountLabel ?? null;
 
-  const refreshToken = typeof entry?.refresh === 'string' ? entry.refresh : '';
-  const fingerprint = `${accessToken}\0${refreshToken}`;
+  const fingerprint = `${accessToken}\0${credential.refreshToken ?? ''}`;
   if (claudeCredentialFingerprint !== fingerprint) {
     claudeCredentialFingerprint = fingerprint;
     claudeCachedUsage = null;
     claudeCooldownUntil = 0;
   }
-  const expiresAt = normalizeTimestamp(entry?.expires);
-  if (expiresAt !== null && expiresAt > 0 && expiresAt <= Date.now()) {
-    return buildResult({
-      providerId: 'claude',
-      providerName: 'Claude',
-      ok: false,
-      configured: true,
-      error: 'Claude session expired. Open Claude Code to sign in again.',
-    });
+  const access = claudeAccessState(credential);
+  if (access === 'renewable') {
+    return { ...buildResult({ providerId: 'claude', providerName: 'Claude', ok: false, configured: true, error: CLAUDE_ACCESS_EXPIRED_ERROR, accountLabel, ...claudeAccountSource(credential) }), ...claudeCachedUsage };
   }
-  if (Date.now() < claudeCooldownUntil) return buildClaudeRateLimitResult(accountLabel);
+  if (access === 'login-expired') return { ...claudeFailure(CLAUDE_SESSION_EXPIRED_ERROR), ...claudeLoginExpiry(credential) };
+  if (Date.now() < claudeCooldownUntil) return buildClaudeRateLimitResult(accountLabel, credential);
 
   try {
     const response = await requestUsageWithDeadline('https://api.anthropic.com/api/oauth/usage', {
@@ -1039,18 +1036,10 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
 
     if (response.status === 429) {
       claudeCooldownUntil = Date.now() + claudeCooldownFromResponse(response);
-      return buildClaudeRateLimitResult(accountLabel);
+      return buildClaudeRateLimitResult(accountLabel, credential);
     }
 
-    if (response.status === 401) {
-      return buildResult({
-        providerId: 'claude',
-        providerName: 'Claude',
-        ok: false,
-        configured: true,
-        error: 'Claude session expired. Open Claude Code to sign in again.',
-      });
-    }
+    if (response.status === 401) return { ...claudeFailure(CLAUDE_SESSION_EXPIRED_ERROR), ...claudeLoginExpiry(credential) };
 
     if (response.status === 403) {
       return buildResult({
@@ -1074,7 +1063,7 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
 
     const payload = await response.json() as Record<string, unknown>;
     const usage = buildClaudeUsage(payload);
-    claudeCachedUsage = usage;
+    claudeCachedUsage = { usage, fetchedAt: Date.now() };
     return buildResult({
       providerId: 'claude',
       providerName: 'Claude',
@@ -1082,6 +1071,7 @@ const fetchClaudeQuota = async (): Promise<ProviderResult> => {
       configured: true,
       usage,
       accountLabel,
+      ...claudeAccountSource(credential),
     });
   } catch (error) {
     const timedOut = isUsageTimeout(error);

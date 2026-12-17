@@ -309,7 +309,7 @@ export const useQuotaStore = create<QuotaStore>()(
                 const previous = scope.results.find(entry => entry.providerId === providerId);
                 const keepPrevious = previous?.configured && !invalidate && previous.selection === result.selection;
                 const results = keepPrevious
-                  ? scope.results
+                  ? scope.results.map((entry) => entry.providerId === providerId ? withLoginVerdict(entry, result) : entry)
                   : [...scope.results.filter(entry => entry.providerId !== providerId), result];
                 return { results, refreshErrors: { ...scope.refreshErrors, [providerId]: message }, error: message };
               });
@@ -542,6 +542,11 @@ const updateQuotaAutoRefresh = () => {
   }
   refreshVisibleQuotas();
   if (quotaAutoRefreshInterval === null) quotaAutoRefreshInterval = window.setInterval(refreshVisibleQuotas, QUOTA_REFRESH_INTERVAL_MS);
+};
+
+const withLoginVerdict = (kept: ProviderResult, latest: ProviderResult): ProviderResult => {
+  const { loginExpired: _previous, ...rest } = kept;
+  return latest.loginExpired ? { ...rest, loginExpired: true } : rest;
 };
 
 export const useQuotaAutoRefresh = (visible = true, allProviders = false, machine: QuotaMachine = null) => {
